@@ -73,6 +73,56 @@ class DailyPipelineTests(unittest.TestCase):
         self.assertGreater(scored.score, 50)
         self.assertIn("AI", scored.tags)
 
+    def test_no_source_topics_produce_no_signal_clusters(self):
+        self.assertEqual(daily.build_synthetic_topics([]), [])
+
+    def test_empty_run_removes_stale_pack_and_reports_actual_outputs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            (base / "config").mkdir()
+            config = json.loads((ROOT / "config/ai_niche.json").read_text(encoding="utf-8"))
+            (base / "config/ai_niche.json").write_text(json.dumps(config), encoding="utf-8")
+            run = base / "runs/2099-01-01"
+            run.mkdir(parents=True)
+            (run / "content_pack.md").write_text("old synthetic content", encoding="utf-8")
+            for errors in ([], ["Synthetic source unavailable"]):
+                with self.subTest(errors=errors), contextlib.ExitStack() as stack:
+                    (run / "content_pack.md").write_text("old synthetic content", encoding="utf-8")
+                    stack.enter_context(patch.object(daily, "__file__", str(base / "scripts/run_daily_pipeline.py")))
+                    stack.enter_context(patch.object(sys, "argv", ["pipeline", "--date", "2099-01-01"]))
+                    for name in ("fetch_hotlists", "fetch_github", "fetch_hackernews"):
+                        stack.enter_context(patch.object(daily, name, return_value=([], errors)))
+                    stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                    self.assertEqual(daily.main(), 0)
+                    log = json.loads((run / "run_log.json").read_text(encoding="utf-8"))
+                    self.assertEqual(json.loads((run / "topics.json").read_text(encoding="utf-8")), [])
+                    self.assertEqual(log["candidate_count"], 0)
+                    self.assertIsNone(log["primary_topic"])
+                    self.assertEqual(log["errors"], errors * 3)
+                    self.assertEqual(log["generated"], ["topics.json", "shortlist.md"])
+                    self.assertFalse((run / "content_pack.md").exists())
+
+    def test_successful_run_keeps_a_pack_in_generated_outputs(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
+            base = Path(folder)
+            config = json.loads((ROOT / "config/ai_niche.json").read_text(encoding="utf-8"))
+            (base / "config").mkdir()
+            (base / "config/ai_niche.json").write_text(json.dumps(config), encoding="utf-8")
+            stack.enter_context(patch.object(daily, "__file__", str(base / "scripts/run_daily_pipeline.py")))
+            stack.enter_context(patch.object(sys, "argv", ["pipeline", "--date", "2099-01-01"]))
+            topic = daily.Topic("synthetic", 1, "AI Agent report", "https://example.invalid/topic", 1)
+            stack.enter_context(patch.object(daily, "fetch_hotlists", return_value=([topic], [])))
+            for name in ("fetch_github", "fetch_hackernews"):
+                stack.enter_context(patch.object(daily, name, return_value=([], [])))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            self.assertEqual(daily.main(), 0)
+            run = base / "runs/2099-01-01"
+            log = json.loads((run / "run_log.json").read_text(encoding="utf-8"))
+            self.assertGreater(log["candidate_count"], 0)
+            self.assertIsNotNone(log["primary_topic"])
+            self.assertIn("content_pack.md", log["generated"])
+            self.assertTrue((run / "content_pack.md").is_file())
+
 
 class AsrGateTests(unittest.TestCase):
     def test_normalization_removes_layout_punctuation(self):

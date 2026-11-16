@@ -167,6 +167,8 @@ def build_synthetic_topics(raw_topics: list[Topic]) -> list[Topic]:
     Raw trend items are often repo names or news titles. A media system needs a
     translation layer: many weak signals become one shootable topic.
     """
+    if not raw_topics:
+        return []
     text = "\n".join(f"{topic.title} {topic.summary}" for topic in raw_topics).lower()
 
     def count(*needles: str) -> int:
@@ -492,16 +494,22 @@ def main() -> int:
         json.dumps([asdict(topic) for topic in topics], ensure_ascii=False, indent=2), encoding="utf-8"
     )
     (run_dir / "shortlist.md").write_text(render_shortlist(topics, args.date, errors), encoding="utf-8")
+    generated = ["topics.json", "shortlist.md"]
+    content_pack_path = run_dir / "content_pack.md"
     if topics:
         primary = choose_primary(topics)
-        (run_dir / "content_pack.md").write_text(render_content_pack(primary, config, args.date), encoding="utf-8")
+        content_pack_path.write_text(render_content_pack(primary, config, args.date), encoding="utf-8")
+        generated.append("content_pack.md")
+    else:
+        # A rerun must not leave a previous successful pack in this run.
+        content_pack_path.unlink(missing_ok=True)
 
     log = {
         "date": args.date,
         "candidate_count": len(topics),
         "errors": errors,
         "primary_topic": choose_primary(topics).title if topics else None,
-        "generated": ["topics.json", "shortlist.md", "content_pack.md"],
+        "generated": generated,
     }
     (run_dir / "run_log.json").write_text(json.dumps(log, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"run_dir={run_dir}")
