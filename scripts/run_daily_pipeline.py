@@ -185,7 +185,7 @@ def build_synthetic_topics(raw_topics: list[Topic]) -> list[Topic]:
             rank=1,
             title="AI 自媒体真正拼的不是工具，而是一条稳定产线",
             url="docs/system-blueprint.md",
-            hot_value=max(1, content_signals + news_signals + video_signals),
+            hot_value=content_signals + news_signals + video_signals,
             summary="由内容自动化、趋势监控、AI 新闻简报、视频生成项目共同指向：稳定流程比单个工具更重要。",
         ),
         Topic(
@@ -193,7 +193,7 @@ def build_synthetic_topics(raw_topics: list[Topic]) -> list[Topic]:
             rank=2,
             title="AI Agent 正在从聊天工具变成工作流入口",
             url="docs/system-blueprint.md",
-            hot_value=max(1, agent_signals),
+            hot_value=agent_signals,
             summary="GitHub 和 HN 中 Agent、MCP、coding agent 相关信号持续出现，适合讲普通人如何从工具使用者变成流程设计者。",
         ),
         Topic(
@@ -201,7 +201,7 @@ def build_synthetic_topics(raw_topics: list[Topic]) -> list[Topic]:
             rank=3,
             title="AI 视频生成让制作成本下降，真正稀缺的是选题系统",
             url="docs/system-blueprint.md",
-            hot_value=max(1, video_signals),
+            hot_value=video_signals,
             summary="AI video generator、faceless video、shorts 自动化项目说明制作门槛降低，创作者竞争会前移到选题和判断。",
         ),
         Topic(
@@ -209,11 +209,12 @@ def build_synthetic_topics(raw_topics: list[Topic]) -> list[Topic]:
             rank=4,
             title="AI 资讯过载时代，个人创作者需要自己的选题雷达",
             url="docs/system-blueprint.md",
-            hot_value=max(1, news_signals),
+            hot_value=news_signals,
             summary="AI news briefing、trend monitor、research ops 类项目说明信息筛选本身正在成为生产力。",
         ),
     ]
-    return topics
+    # Each hypothesis needs a matching signal; zero is not weak evidence.
+    return [topic for topic in topics if topic.hot_value > 0]
 
 
 def dedupe(topics: list[Topic]) -> list[Topic]:

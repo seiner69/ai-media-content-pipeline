@@ -76,6 +76,56 @@ class DailyPipelineTests(unittest.TestCase):
     def test_no_source_topics_produce_no_signal_clusters(self):
         self.assertEqual(daily.build_synthetic_topics([]), [])
 
+
+    def test_unrelated_nonempty_sources_produce_no_signal_clusters(self):
+        for title, summary in [("今日气温回升", ""), ("Local weather report", "Clear skies")]:
+            with self.subTest(title=title):
+                topic = daily.Topic("synthetic", 1, title, summary=summary)
+                self.assertEqual(daily.build_synthetic_topics([topic]), [])
+
+    def test_signal_clusters_require_their_own_category_evidence(self):
+        for title, summary, ranks in [
+            ("Agent tools", "", [2]),
+            ("A demonstration", "video rendering", [1, 3]),
+            ("News briefing", "", [1, 4]),
+            ("Content calendar", "", [1]),
+        ]:
+            with self.subTest(title=title):
+                topics = daily.build_synthetic_topics([
+                    daily.Topic("synthetic", 1, title, summary=summary)
+                ])
+                self.assertEqual([topic.rank for topic in topics], ranks)
+                self.assertTrue(all(topic.hot_value > 0 for topic in topics))
+
+    def test_mixed_evidence_keeps_all_supported_clusters(self):
+        topics = daily.build_synthetic_topics([
+            daily.Topic("synthetic", 1, "Agent tools"),
+            daily.Topic("synthetic", 2, "Video content news"),
+        ])
+        self.assertEqual([topic.rank for topic in topics], [1, 2, 3, 4])
+        self.assertEqual([topic.hot_value for topic in topics], [3, 1, 1, 1])
+
+    def test_unrelated_source_run_does_not_promote_fixed_ai_topics(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
+            base = Path(folder)
+            config = json.loads((ROOT / "config/ai_niche.json").read_text(encoding="utf-8"))
+            (base / "config").mkdir()
+            (base / "config/ai_niche.json").write_text(json.dumps(config), encoding="utf-8")
+            stack.enter_context(patch.object(daily, "__file__", str(base / "scripts/run_daily_pipeline.py")))
+            stack.enter_context(patch.object(sys, "argv", ["pipeline", "--date", "2099-01-01"]))
+            topic = daily.Topic("synthetic", 1, "今日气温回升", "https://example.invalid/weather", 1)
+            stack.enter_context(patch.object(daily, "fetch_hotlists", return_value=([topic], [])))
+            for name in ("fetch_github", "fetch_hackernews"):
+                stack.enter_context(patch.object(daily, name, return_value=([], [])))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            self.assertEqual(daily.main(), 0)
+            run = base / "runs/2099-01-01"
+            topics = json.loads((run / "topics.json").read_text(encoding="utf-8"))
+            log = json.loads((run / "run_log.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(topics), 1)
+            self.assertEqual(topics[0]["source"], "synthetic")
+            self.assertEqual(log["primary_topic"], topic.title)
+
     def test_empty_run_removes_stale_pack_and_reports_actual_outputs(self):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)
