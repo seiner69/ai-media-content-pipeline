@@ -33,6 +33,34 @@ def ratio(value: str | None) -> str:
     return value
 
 
+def append_feedback(log_path: Path, row: dict[str, str]) -> None:
+    """Validate the existing log before appending, including the record boundary."""
+    with log_path.open("a+", encoding="utf-8-sig", newline="") as handle:
+        handle.seek(0)
+        existing = handle.read()
+        writer = csv.DictWriter(handle, fieldnames=FIELDS)
+        if not existing.strip("\r\n"):
+            # A new file or a placeholder containing only BOM / line endings.
+            handle.seek(0)
+            handle.truncate()
+            writer.writeheader()
+        else:
+            handle.seek(0)
+            reader = csv.reader(handle, strict=True)
+            try:
+                if next(reader, None) != FIELDS:
+                    raise ValueError("反馈 CSV 表头不匹配，未追加记录")
+                for record in reader:
+                    if record and len(record) != len(FIELDS):
+                        raise ValueError(f"反馈 CSV 第 {reader.line_num} 行列数异常，未追加记录")
+            except csv.Error as exc:
+                raise ValueError("反馈 CSV 格式异常，未追加记录") from exc
+            handle.seek(0, 2)
+            if not existing.endswith(("\n", "\r")):
+                handle.write("\r\n")
+        writer.writerow(row)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--date", required=True)
@@ -71,12 +99,7 @@ def main() -> int:
         "notes": args.notes,
     }
 
-    exists = log_path.exists()
-    with log_path.open("a", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=FIELDS)
-        if not exists:
-            writer.writeheader()
-        writer.writerow(row)
+    append_feedback(log_path, row)
 
     summary_path = base / "runs" / "feedback_summary.md"
     summary_path.write_text(render_summary(log_path), encoding="utf-8")
@@ -123,4 +146,7 @@ def render_summary(log_path: Path) -> str:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"记录反馈失败，{exc}") from exc

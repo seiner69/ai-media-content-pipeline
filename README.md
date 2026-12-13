@@ -45,7 +45,7 @@ runs/YYYY-MM-DD/
   run_log.json
 ```
 
-发布后记录反馈：
+发布后运行以下命令记录反馈。空文件会自动补表头，末尾缺少换行的记录会与新记录分开。若 `runs/feedback_log.csv` 的表头不匹配、列数异常或引号未闭合，脚本会停止追加，保留原日志和汇总。请先核对文件内容后再重试。
 
 ```powershell
 python scripts\record_feedback.py `

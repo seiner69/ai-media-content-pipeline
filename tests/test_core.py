@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import importlib.util
 import contextlib
 import io
@@ -231,6 +232,52 @@ class AsrGateTests(unittest.TestCase):
 
 
 class FeedbackTests(unittest.TestCase):
+    def record(self, base, topic):
+        args = ["record_feedback.py", "--date", "2026-01-01", "--topic", topic]
+        with patch.object(feedback, "__file__", str(base / "scripts/record_feedback.py")), \
+                patch.object(sys, "argv", args), contextlib.redirect_stdout(io.StringIO()):
+            return feedback.main()
+
+    def test_first_record_survives_empty_or_bom_only_log(self):
+        for initial in (None, b"", b"\xef\xbb\xbf", b"\r\n"):
+            with self.subTest(initial=initial), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                log = base / "runs/feedback_log.csv"
+                if initial is not None:
+                    log.parent.mkdir()
+                    log.write_bytes(initial)
+                self.assertEqual(self.record(base, "合成,样例"), 0)
+                self.assertEqual(self.record(base, "第二条"), 0)
+                with log.open(encoding="utf-8-sig", newline="") as stream:
+                    reader = csv.DictReader(stream)
+                    self.assertEqual(reader.fieldnames, feedback.FIELDS)
+                    self.assertEqual([row["topic"] for row in reader], ["合成,样例", "第二条"])
+                self.assertIn("Records: 2", (base / "runs/feedback_summary.md").read_text(encoding="utf-8"))
+
+    def test_no_final_newline_does_not_merge_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            self.record(base, "旧记录")
+            log = base / "runs/feedback_log.csv"
+            log.write_bytes(log.read_bytes().rstrip(b"\r\n"))
+            self.record(base, "新记录")
+            self.assertIn("Records: 2", feedback.render_summary(log))
+
+    def test_foreign_header_or_truncated_row_preserves_both_files(self):
+        for data in ("date,topic\n", ",".join(feedback.FIELDS) + "\nonly,three,columns\n",
+                     ",".join(feedback.FIELDS) + '\n"unfinished'):
+            with self.subTest(data=data), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                log = base / "runs/feedback_log.csv"
+                summary = base / "runs/feedback_summary.md"
+                log.parent.mkdir()
+                log.write_bytes(data.encode())
+                summary.write_bytes(b"existing")
+                with self.assertRaisesRegex(ValueError, "CSV"):
+                    self.record(base, "示例")
+                self.assertEqual(log.read_bytes(), data.encode())
+                self.assertEqual(summary.read_bytes(), b"existing")
+
     def test_ratio_formats_decimal_percentages(self):
         self.assertEqual(feedback.ratio("0.38"), "0.38")
         self.assertEqual(feedback.ratio(""), "")
